@@ -66,7 +66,7 @@ export function shortWhat(procedure: string | null | undefined, tooth: number | 
 }
 
 /** «37 — Реставрация (кариес)» → { what: "кариес", tooth: "37" } */
-export function shortParts(procedure: string | null | undefined, tooth: number | null | undefined) {
+export function shortParts(procedure: string | null | undefined, tooth: number | null | undefined, maxLen = 20) {
   let p = (procedure ?? "").trim();
   let t = tooth ? String(tooth) : "";
   const m = p.match(/^(\d{2})\s*[—–-]\s*/);
@@ -84,7 +84,7 @@ export function shortParts(procedure: string | null | undefined, tooth: number |
     /коронк/.test(l) ? "коронка" :
     /вкладк/.test(l) ? "вкладка" :
     l.replace(/\s*\(.*?\)\s*/g, " ").trim();
-  if (w.length > 20) w = w.slice(0, 19).trimEnd() + "…";
+  if (w.length > maxLen) w = w.slice(0, maxLen - 1).trimEnd() + "…";
   if (t) w = w.replace(new RegExp(`\\b(зуб\\s*)?${t}\\b`), "").trim();
   return { what: w, tooth: t };
 }

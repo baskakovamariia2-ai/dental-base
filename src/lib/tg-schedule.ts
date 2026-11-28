@@ -85,7 +85,7 @@ export async function dayText(date: string, shift: ShiftDay | null, html = true)
   type Row = { t: number; text: string };
   const rows: Row[] = aps.map((a) => {
     const end = new Date(a.startsAt.getTime() + a.durationMin * 60_000);
-    const { what, tooth } = shortParts(a.procedure, a.toothNumber);
+    const { what, tooth } = shortParts(a.procedure, a.toothNumber, 60); // в чате места много — не обрезаем
     const detail = [firstTimers.has(a.id) ? "первичный пациент" : "", [tooth, what, a.price ? price(a.price) : ""].filter(Boolean).join(" ")].filter(Boolean).join(", ");
     return { t: a.startsAt.getTime(), text: `${hm(a.startsAt)}-${hm(end)} ${e(`${a.patient.lastName} ${a.patient.firstName}`.trim())}${detail ? ` (${e(detail)})` : ""}` };
   });
