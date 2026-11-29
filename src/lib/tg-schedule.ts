@@ -111,7 +111,7 @@ async function pin(token: string, chat: string, id: number, on: boolean) {
 }
 
 /**
- * Раз в минуту: для каждой смены на месяц вперёд — отправить сообщение, если его ещё нет,
+ * Раз в минуту: для каждой смены на 2 месяца вперёд — отправить сообщение, если его ещё нет,
  * или исправить, если расписание поменялось. Сообщение смены закрепляется,
  * а когда смена закончилась — открепляется. Отменённая смена → «Смены нет».
  */
@@ -121,7 +121,7 @@ export async function telegramTick() {
   const now = new Date();
   const today = startOfDay(now);
   const todayKey = toISODate(today);
-  const shifts = await shiftDays(today, addDays(today, 31));
+  const shifts = await shiftDays(today, addDays(today, 62));
   const all = await prisma.setting.findMany({ where: { key: { startsWith: "tg-msg-" } } });
   const saved = new Map(all.map((o) => [o.key.slice(7), JSON.parse(o.value) as Saved]));
   const save = (date: string, v: Saved) => put(msgKey(date), JSON.stringify(v));
@@ -137,7 +137,7 @@ export async function telegramTick() {
     if (date < toISODate(addDays(today, -7))) await prisma.setting.deleteMany({ where: { key: msgKey(date) } });
   }
 
-  // 2) смены на месяц вперёд: отправить / исправить / закрепить
+  // 2) смены на 2 месяца вперёд: отправить / исправить / закрепить
   const dates = new Set([...shifts.keys(), ...[...saved.keys()].filter((d) => d >= todayKey)]);
   for (const date of [...dates].sort()) {
     const shift = shifts.get(date) ?? null;
