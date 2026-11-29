@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { optStr, str } from "@/lib/forms";
@@ -32,4 +33,13 @@ export async function removeShift(date: string) {
   syncTelegram();
   revalidatePath("/schedule");
   revalidatePath("/schedule/new");
+}
+
+/** «+ Смена»: забронировать день из отдельной формы и открыть его в расписании */
+export async function addShift(formData: FormData) {
+  await requireUser();
+  const date = str(formData, "date", 10);
+  if (!parseISODate(date)) redirect("/schedule/shift?error=date");
+  await saveShift(date, formData);
+  redirect(`/schedule?view=day&date=${date}`);
 }

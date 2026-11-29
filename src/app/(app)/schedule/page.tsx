@@ -58,7 +58,12 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     <div>
       <PageHeader
         title="Расписание"
-        action={<Link href={`/schedule/new?date=${toISODate(view === "day" ? date : today)}`} className="btn-accent"><IconPlus /> <span className="hidden sm:inline">Новая запись</span></Link>}
+        action={
+          <div className="flex gap-2">
+            <Link href={`/schedule/shift${view === "day" ? `?date=${toISODate(date)}` : ""}`} className="btn-secondary"><IconPlus /> Смена</Link>
+            <Link href={`/schedule/new?date=${toISODate(view === "day" ? date : today)}`} className="btn-accent"><IconPlus /> <span className="hidden sm:inline">Новая запись</span></Link>
+          </div>
+        }
       />
 
       <div className="mb-4 flex rounded-xl bg-zinc-200/60 p-1">
