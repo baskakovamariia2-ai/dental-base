@@ -80,59 +80,107 @@ export async function dayText(date: string, shift: ShiftDay | null, html = true)
   const b = (s: string) => (html ? `<b>${s}</b>` : s);
   const e = (s: string) => (html ? esc(s) : s);
   const title = day.toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" });
-  const lines: string[] = [b(shift ? `${title} с ${shift.start}-${shift.end}` : title)];
 
+  // вид как в чате: жирная дата, пустая строка, у каждого пациента — время и ФИО, ниже в скобках что делаем
   type Row = { t: number; text: string };
   const rows: Row[] = aps.map((a) => {
     const end = new Date(a.startsAt.getTime() + a.durationMin * 60_000);
     const { what, tooth } = shortParts(a.procedure, a.toothNumber, 60); // в чате места много — не обрезаем
     const detail = [firstTimers.has(a.id) ? "первичный пациент" : "", [tooth, what, a.price ? price(a.price) : ""].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-    return { t: a.startsAt.getTime(), text: `${hm(a.startsAt)}-${hm(end)} ${e(`${a.patient.lastName} ${a.patient.firstName}`.trim())}${detail ? ` (${e(detail)})` : ""}` };
+    const head = `${hm(a.startsAt)}-${hm(end)} ${e(`${a.patient.lastName} ${a.patient.firstName}`.trim())}`;
+    return { t: a.startsAt.getTime(), text: detail ? `${head}\n(${e(detail)})` : head };
   });
-  if (shift) for (const w of freeWindows(shift, aps)) rows.push({ t: w.from.getTime(), text: `💚${hm(w.from)}-${hm(w.to)} Свободное окно` });
+  if (shift) for (const w of freeWindows(shift, aps)) rows.push({ t: w.from.getTime(), text: `💚${b(`${hm(w.from)}-${hm(w.to)} Свободное окно`)}` });
   rows.sort((x, y) => x.t - y.t);
-  lines.push(...(rows.length ? rows.map((r) => r.text) : ["Записей нет"]));
-  return lines.join("\n");
+  return [b(title), ...(rows.length ? rows.map((r) => r.text) : ["Записей нет"])].join("\n\n");
+}
+
+type Saved = { id: number; text: string; pinned?: boolean; unpinned?: boolean };
+
+/** Закрепить/открепить, не роняя всё остальное (если у бота нет права закреплять — просто пропускаем) */
+async function pin(token: string, chat: string, id: number, on: boolean) {
+  try {
+    await tgApi(token, on ? "pinChatMessage" : "unpinChatMessage", { chat_id: chat, message_id: id, ...(on ? { disable_notification: true } : {}) });
+    return true;
+  } catch (e) {
+    const m = (e as Error).message;
+    if (/not found|not pinned|message to unpin/i.test(m)) return true;
+    console.error("telegram pin", m);
+    return false;
+  }
 }
 
 /**
  * Раз в минуту: для каждой смены на месяц вперёд — отправить сообщение, если его ещё нет,
- * или исправить, если расписание поменялось. Отменённая смена → «Смены нет».
+ * или исправить, если расписание поменялось. Сообщение смены закрепляется,
+ * а когда смена закончилась — открепляется. Отменённая смена → «Смены нет».
  */
 export async function telegramTick() {
   const { token, chat } = await tgConfig();
   if (!token || !chat) return { sent: 0, edited: 0 };
-  const today = startOfDay(new Date());
+  const now = new Date();
+  const today = startOfDay(now);
+  const todayKey = toISODate(today);
   const shifts = await shiftDays(today, addDays(today, 31));
-  const old = await prisma.setting.findMany({ where: { key: { startsWith: "tg-msg-", gte: msgKey(toISODate(today)) } } });
-  const dates = new Set([...shifts.keys(), ...old.map((o) => o.key.slice(7))]);
+  const all = await prisma.setting.findMany({ where: { key: { startsWith: "tg-msg-" } } });
+  const saved = new Map(all.map((o) => [o.key.slice(7), JSON.parse(o.value) as Saved]));
+  const save = (date: string, v: Saved) => put(msgKey(date), JSON.stringify(v));
   let sent = 0, edited = 0;
+
+  // 1) прошедшие смены: открепить; старые записи (больше недели) — забыть
+  for (const [date, v] of saved) {
+    const sh = shifts.get(date);
+    const over = date < todayKey || (date === todayKey && sh && now >= atTimeOf(date, sh.end));
+    if (over && v.pinned && !v.unpinned) {
+      if (await pin(token, chat, v.id, false)) await save(date, { ...v, pinned: false, unpinned: true });
+    }
+    if (date < toISODate(addDays(today, -7))) await prisma.setting.deleteMany({ where: { key: msgKey(date) } });
+  }
+
+  // 2) смены на месяц вперёд: отправить / исправить / закрепить
+  const dates = new Set([...shifts.keys(), ...[...saved.keys()].filter((d) => d >= todayKey)]);
   for (const date of [...dates].sort()) {
     const shift = shifts.get(date) ?? null;
-    const rec = old.find((o) => o.key === msgKey(date));
-    const saved = rec ? (JSON.parse(rec.value) as { id: number; text: string }) : null;
-    const text = shift ? await dayText(date, shift) : `<b>${parseISODate(date)!.toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" })}</b>\nСмены нет`;
-    if (saved?.text === text) continue;
-    if (saved) {
+    let cur = saved.get(date) ?? null;
+    const text = shift ? await dayText(date, shift) : `<b>${parseISODate(date)!.toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" })}</b>\n\nСмены нет`;
+    const ended = date === todayKey && shift && now >= atTimeOf(date, shift.end);
+    if (cur && cur.text !== text) {
       try {
-        await tgApi(token, "editMessageText", { chat_id: chat, message_id: saved.id, text, parse_mode: "HTML" });
-        await put(msgKey(date), JSON.stringify({ id: saved.id, text }));
+        await tgApi(token, "editMessageText", { chat_id: chat, message_id: cur.id, text, parse_mode: "HTML" });
+        cur = { ...cur, text };
+        await save(date, cur);
         edited++;
-        continue;
       } catch (e) {
         const m = (e as Error).message;
-        if (/not modified/i.test(m)) { await put(msgKey(date), JSON.stringify({ id: saved.id, text })); continue; }
-        if (!/not found|can't be edited/i.test(m)) throw e;
-        // сообщение удалили в чате — пришлём заново
+        if (/not modified/i.test(m)) { cur = { ...cur, text }; await save(date, cur); }
+        else if (/not found|can't be edited/i.test(m)) cur = null; // сообщение удалили в чате — пришлём заново
+        else throw e;
       }
     }
-    if (!shift) { await prisma.setting.deleteMany({ where: { key: msgKey(date) } }); continue; }
-    const m = await tgApi<{ message_id: number }>(token, "sendMessage", { chat_id: chat, text, parse_mode: "HTML" });
-    await put(msgKey(date), JSON.stringify({ id: m.message_id, text }));
-    sent++;
+    if (!shift) {
+      if (cur?.pinned && !cur.unpinned) await pin(token, chat, cur.id, false);
+      await prisma.setting.deleteMany({ where: { key: msgKey(date) } });
+      continue;
+    }
+    if (!cur) {
+      const m = await tgApi<{ message_id: number }>(token, "sendMessage", { chat_id: chat, text, parse_mode: "HTML" });
+      cur = { id: m.message_id, text };
+      await save(date, cur);
+      sent++;
+    }
+    if (!cur.pinned && !cur.unpinned && !ended) {
+      if (await pin(token, chat, cur.id, true)) await save(date, { ...cur, pinned: true });
+    }
   }
   return { sent, edited };
 }
+
+const atTimeOf = (date: string, hhmm: string) => {
+  const d = parseISODate(date)!;
+  const [h, m] = hhmm.split(":").map(Number);
+  d.setHours(h || 0, m || 0, 0, 0);
+  return d;
+};
 
 export async function saveTgRelay(url: string) {
   await put(K.relay, url);
