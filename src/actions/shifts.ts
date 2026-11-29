@@ -5,6 +5,10 @@ import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { optStr, str } from "@/lib/forms";
 import { parseISODate } from "@/lib/dates";
+import { telegramTick } from "@/lib/tg-schedule";
+
+// сразу обновить сообщения в Telegram-чате, не дожидаясь минутной проверки
+const syncTelegram = () => void telegramTick().catch((e) => console.error("telegram", (e as Error).message));
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -17,6 +21,7 @@ export async function saveShift(date: string, formData: FormData) {
   if (end <= start) end = "21:00";
   const note = optStr(formData, "note", 200);
   await prisma.shift.upsert({ where: { date }, create: { date, start, end, note }, update: { start, end, note } });
+  syncTelegram();
   revalidatePath("/schedule");
   revalidatePath("/schedule/new");
 }
@@ -24,6 +29,7 @@ export async function saveShift(date: string, formData: FormData) {
 export async function removeShift(date: string) {
   await requireUser();
   await prisma.shift.deleteMany({ where: { date } });
+  syncTelegram();
   revalidatePath("/schedule");
   revalidatePath("/schedule/new");
 }

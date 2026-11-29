@@ -8,6 +8,7 @@ import { int, oneOf, optInt, optStr, safeReturn, str } from "@/lib/forms";
 import { addDays, parseISODate, parseInputDateTime, toISODate } from "@/lib/dates";
 import { completeAppointment, resyncCompletedAppointment } from "@/lib/appointments";
 import { clearRecallOnBooking } from "@/lib/recall";
+import { telegramTick } from "@/lib/tg-schedule";
 import { unconfirmedVisitsOn } from "@/lib/consumables";
 import { trackedItems } from "@/lib/consumables";
 import { isValidTooth } from "@/lib/teeth";
@@ -51,6 +52,7 @@ export async function createAppointment(formData: FormData) {
   }
   await prisma.appointment.create({ data: { ...data, startsAt: data.startsAt, patientId } });
   await clearRecallOnBooking(patientId, data.startsAt);
+  void telegramTick().catch(() => {}); // сразу в Telegram-чат
   revalidatePath("/", "layout");
   redirect(`/schedule?view=day&date=${toISODate(data.startsAt)}`);
 }
