@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { importUpd } from "@/actions/upd";
 
-type Row = { n: number; name: string; unit: string; qty: number; price: number; sum: number; matchId: string | null; matchName: string | null; dup: boolean; dupInfo: string | null; addQty: boolean };
+type Row = { n: number; name: string; unit: string; qty: number; price: number; sum: number; matchId: string | null; matchName: string | null; dup: boolean; dupInfo: string | null; addQty: boolean; productUrl: string | null };
 type Preview = {
   upd: { kind?: "upd" | "order"; number: string | null; date: string | null; seller: string | null; total: number | null; order: string | null };
   already: boolean;
@@ -12,7 +12,7 @@ type Preview = {
   rows: Row[];
   items: { id: string; name: string }[];
 };
-type Choice = { target: string; addQty: boolean };
+type Choice = { target: string; addQty: boolean; productUrl: string };
 
 const rub = (n: number) => `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽`;
 
@@ -36,7 +36,7 @@ export function UpdImporter() {
       if (!res.ok) throw new Error(data.error ?? "Ошибка");
       const p = data as Preview;
       setPreview(p);
-      setChoice(Object.fromEntries(p.rows.map((r) => [r.n, { target: r.dup ? "skip" : r.matchId ?? "new", addQty: r.addQty }])));
+      setChoice(Object.fromEntries(p.rows.map((r) => [r.n, { target: r.dup ? "skip" : r.matchId ?? "pending", addQty: r.addQty, productUrl: "" }])));
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Не удалось прочитать файл" });
     } finally {
@@ -56,9 +56,9 @@ export function UpdImporter() {
         date: preview.upd.date,
         seller: preview.upd.seller,
         total: preview.upd.total,
-        rows: preview.rows.map((x) => ({ n: x.n, name: x.name, unit: x.unit, qty: x.qty, price: x.price, sum: x.sum, target: choice[x.n].target, addQty: choice[x.n].addQty })),
+        rows: preview.rows.map((x) => ({ n: x.n, name: x.name, unit: x.unit, qty: x.qty, price: x.price, sum: x.sum, target: choice[x.n].target, addQty: choice[x.n].addQty, productUrl: choice[x.n].productUrl })),
       }),
-    );
+    ).catch(() => ({ ok: false, message: "Не удалось записать документ. Проверьте выбранные карточки и попробуйте ещё раз." }));
     setBusy(false);
     setMsg({ ok: r.ok, text: r.message });
     if (r.ok) setPreview(null);
@@ -66,6 +66,9 @@ export function UpdImporter() {
 
   const set = (n: number, patch: Partial<Choice>) => setChoice((c) => ({ ...c, [n]: { ...c[n], ...patch } }));
   const active = preview ? preview.rows.filter((r) => choice[r.n]?.target !== "skip") : [];
+  const pending = active.some((r) => choice[r.n]?.target === "pending");
+  const totalsDiffer = preview && preview.upd.total !== null &&
+    Math.abs(preview.rows.reduce((sum, r) => sum + r.sum, 0) - preview.upd.total) > 0.02;
 
   return (
     <div className="space-y-4">
@@ -123,20 +126,31 @@ export function UpdImporter() {
                     items={preview.items}
                     onChange={(v) => set(r.n, { target: v, addQty: v === "new" ? true : v === r.matchId ? r.addQty : true })}
                   />
-                  {!skip && !priceOnly && c.target !== "new" && (
+                  {!skip && c.target !== "pending" && (
+                    r.productUrl ? (
+                      <a href={r.productUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-accent underline">Точный товар у поставщика ↗</a>
+                    ) : (
+                      <label className="block text-xs text-ink-soft">
+                        Прямая ссылка на товар, если известна
+                        <input type="url" value={c.productUrl} onChange={(e) => set(r.n, { productUrl: e.target.value })} className="input mt-1 text-sm" />
+                      </label>
+                    )
+                  )}
+                  {!skip && !priceOnly && c.target !== "new" && c.target !== "pending" && (
                     <label className="flex items-center gap-2 text-sm text-ink-soft">
                       <input type="checkbox" checked={c.addQty} onChange={(e) => set(r.n, { addQty: e.target.checked })} className="h-5 w-5 accent-teal-700" />
                       Прибавить {r.qty} {r.unit} к остатку на складе
                     </label>
                   )}
-                  {!skip && !priceOnly && !c.addQty && c.target !== "new" && <div className="text-xs text-ink-mute">Остаток не изменится — запишется только покупка в «Траты».</div>}
+                  {!skip && !priceOnly && !c.addQty && c.target !== "new" && c.target !== "pending" && <div className="text-xs text-ink-mute">Остаток не изменится — запишется только покупка в «Траты».</div>}
                 </div>
               );
             })}
           </div>
 
           <div className="space-y-2">
-            <button type="button" disabled={busy || preview.already || active.length === 0} onClick={save} className="btn-primary w-full py-3">
+            {totalsDiffer && <p role="alert" className="text-sm text-rose-700">Сумма строк не совпала с итогом УПД. Проверьте документ.</p>}
+            <button type="button" disabled={busy || preview.already || pending || !!totalsDiffer || active.length === 0} onClick={save} className="btn-primary w-full py-3">
               {busy ? "Записываю…" : priceOnly ? `Записать цены (${active.length} поз.)` : `Записать ${active.length} поз. · ${rub(active.reduce((s, r) => s + r.sum, 0))}`}
             </button>
             <button type="button" onClick={() => setPreview(null)} className="btn-secondary w-full">Отмена</button>
@@ -151,7 +165,7 @@ export function UpdImporter() {
 function TargetChooser({ value, matchId, items, onChange }: { value: string; matchId: string | null; items: { id: string; name: string }[]; onChange: (v: string) => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const current = value === "skip" ? "Пропустить (не записывать)" : value === "new" ? "➕ Новая позиция на складе" : `✓ ${items.find((i) => i.id === value)?.name ?? ""}`;
+  const current = value === "pending" ? "Выбрать карточку склада" : value === "skip" ? "Пропустить (не записывать)" : value === "new" ? "➕ Новая позиция на складе" : `✓ ${items.find((i) => i.id === value)?.name ?? ""}`;
   const words = q.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean);
   // без поиска — весь склад по алфавиту, с поиском — только подходящие
   const found = words.length
