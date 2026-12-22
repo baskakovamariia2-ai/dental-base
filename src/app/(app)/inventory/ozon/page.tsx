@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { toISODate } from "@/lib/dates";
 import { EXPENSE_CATEGORY } from "@/lib/expenses";
@@ -7,16 +8,22 @@ import { LinkPurchase } from "@/components/link-purchase";
 import { PageHeader } from "@/components/ui";
 
 /** Покупки с Озона (по ссылке) и прочие покупки не для склада */
-export default async function OzonPage({ searchParams }: { searchParams: Promise<{ ok?: string; t?: string }> }) {
+export default async function OzonPage({ searchParams }: { searchParams: Promise<{ ok?: string; t?: string; missingItem?: string }> }) {
   await requireUser();
-  const { ok, t } = await searchParams;
+  const { ok, t, missingItem } = await searchParams;
+  const items = await prisma.inventoryItem.findMany({
+    where: { archivedAt: null },
+    select: { id: true, name: true, unit: true },
+    orderBy: { name: "asc" },
+  });
   const today = toISODate(new Date());
   return (
     <div className="space-y-4">
       <PageHeader title="Покупка с Озона" subtitle="Вставьте ссылку на товар и сумму — покупка попадёт на склад и в «Траты»." back="/inventory" />
-      {ok && <div className="card card-pad text-emerald-700">✓ Записано: {ok}. Можно вносить следующую покупку.</div>}
+      {ok && <div className="card card-pad text-emerald-700">✓ Записано: {ok}. Количество прибавлено к остатку. <Link href="/inventory" className="underline">Открыть склад</Link></div>}
+      {missingItem && <p role="alert" className="card card-pad text-rose-700">Позиция больше не на складе. Покупка не записана. Выберите другую позицию.</p>}
       <div className="card pt-4">
-        <LinkPurchase key={t ?? "new"} today={today} />
+        <LinkPurchase key={t ?? "new"} today={today} items={items} />
       </div>
 
       <details className="card">
