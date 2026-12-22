@@ -35,7 +35,9 @@ export function nameScore(a: string, b: string) {
   return common / Math.min(A.size, B.size);
 }
 
-export const sellerName = (seller: string | null) => (seller && /робус/i.test(seller) ? "Авельдент" : (seller ?? "").replace(/^ООО\s*/i, "").replace(/"/g, "").trim() || "Поставщик");
+export const sellerName = (seller: string | null) => (seller && /робус/i.test(seller) ? "Авельдент" : (seller ?? "").replace(/^ООО\s*/i, "").replace(/["«»„“”]/g, "").trim() || "Поставщик");
+
+export const isAveldent = (name: string) => name.toLowerCase() === "авельдент";
 
 export const aveldentSearch = (name: string) =>
   `https://aveldent.ru/index.php?route=product/search&search=${encodeURIComponent(name.replace(/\([^)]*\)/g, " ").replace(/^[\d.\-]+\s+/, "").trim().split(/\s+/).slice(0, 4).join(" ").trim())}`;
@@ -74,7 +76,7 @@ export async function previewUpd(upd: Upd) {
     // уже есть покупка этой позиции рядом по дате (любое количество, в т.ч. внесённая вручную) — похоже на дубль
     const near = match
       ? await prisma.purchase.findFirst({
-          where: { itemId: match.id, date: { gte: new Date(date.getTime() - 10 * 86400000), lte: new Date(date.getTime() + 10 * 86400000) } },
+          where: { itemId: match.id, quantity: { gt: 0 }, date: { gte: new Date(date.getTime() - 10 * 86400000), lte: new Date(date.getTime() + 10 * 86400000) } },
           orderBy: { date: "asc" },
         })
       : null;
@@ -87,13 +89,4 @@ export async function previewUpd(upd: Upd) {
     rows.push({ ...r, matchId: match?.id ?? null, matchName: match?.name ?? null, dup, dupInfo, addQty: !dup && !countedAlready });
   }
   return { upd, already: !!already, alreadyWhat: already ? (already.number.startsWith("З-") ? `заказ № ${already.number.slice(2)}` : `УПД № ${already.number}`) : null, rows, items: items.map((i) => ({ id: i.id, name: i.name })) };
-}
-
-/** Товары, купленные на Авельденте, но без ссылки — ставим ссылку на поиск по названию (один раз, тихо) */
-export async function fillMissingAveldentLinks() {
-  const items = await prisma.inventoryItem.findMany({
-    where: { archivedAt: null, OR: [{ url: null }, { url: "" }], purchases: { some: { supplier: { name: "Авельдент" } } } },
-    select: { id: true, name: true },
-  });
-  for (const it of items) await prisma.inventoryItem.update({ where: { id: it.id }, data: { url: aveldentSearch(it.name) } });
 }

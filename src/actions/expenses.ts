@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/auth";
 import { parseISODate, startOfDay } from "@/lib/dates";
 import { EXPENSE_CATEGORY } from "@/lib/expenses";
 import { guessCategory } from "@/lib/inventory-category";
+import { lockPurchaseItem, savePreviousPrice } from "@/lib/inventory-purchase";
 import { nameScore } from "@/lib/upd";
 
 export async function addExpense(formData: FormData) {
@@ -61,15 +62,16 @@ export async function addLinkPurchase(formData: FormData) {
     const chosenId = target === "new" ? null : target || (best && score >= 0.8 ? best.id : null);
     const price = Math.round(amount / quantity);
     const result = await prisma.$transaction(async (tx) => {
-      const existing = chosenId ? await tx.inventoryItem.findFirst({ where: { id: chosenId, archivedAt: null } }) : null;
+      const existing = chosenId ? await lockPurchaseItem(tx, chosenId) : null;
       if (chosenId && !existing) return null;
       const supplier = await tx.supplier.upsert({ where: { name: shop }, create: { name: shop }, update: {} });
       const item = existing ?? await tx.inventoryItem.create({ data: { name: title, category: guessCategory(title), quantity: 0, url, supplierId: supplier.id, currentPrice: price } });
+      await savePreviousPrice(tx, item, date, price);
       await tx.purchase.create({ data: { itemId: item.id, date, quantity, price, total: amount, supplierId: supplier.id, comment: url ? `${shop}: ${url}` : shop } });
       await tx.inventoryItem.update({
         where: { id: item.id },
         // нельзя посчитать (вата, вазелин) — после покупки «много»
-        data: { quantity: { increment: quantity }, ...(item.countable ? {} : { level: "PLENTY" as const }), lastPurchaseDate: date, lastPurchasePrice: price, currentPrice: price, url: item.url ?? url },
+        data: { quantity: { increment: quantity }, ...(item.countable ? {} : { level: "PLENTY" as const }), lastPurchaseDate: date, lastPurchasePrice: price, currentPrice: price, ...(!item.url?.trim() && url ? { url } : {}) },
       });
       return { id: item.id, name: item.name };
     });

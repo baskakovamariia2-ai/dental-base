@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { guessCategory } from "@/lib/inventory-category";
-import { aveldentSearch, docKey, findImported, sellerName } from "@/lib/upd";
+import { lockPurchaseItem, savePreviousPrice } from "@/lib/inventory-purchase";
+import { aveldentSearch, docKey, findImported, isAveldent, sellerName } from "@/lib/upd";
 
 type ImportRow = { n: number; name: string; unit: string; qty: number; price: number; sum?: number; target: string; addQty: boolean }; // target: id позиции | "new" | "skip"
 type ImportPayload = { priceOnly?: boolean; kind?: "upd" | "order"; number: string | null; order?: string | null; date: string | null; seller: string | null; total: number | null; rows: ImportRow[] };
@@ -28,13 +29,19 @@ export async function importUpd(json: string): Promise<{ ok: boolean; message: s
   }
   const date = p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? new Date(`${p.date}T12:00:00`) : new Date();
   const sName = sellerName(p.seller);
-  const supplier = await prisma.supplier.upsert({ where: { name: sName }, create: { name: sName, url: sName === "Авельдент" ? "https://aveldent.ru" : null }, update: {} });
+  const aveldent = isAveldent(sName);
   const rows = (p.rows ?? []).filter((r) => r.target !== "skip" && r.qty > 0 && r.name);
   let added = 0;
   let created = 0;
   await prisma.$transaction(async (tx) => {
+    const supplier = await tx.supplier.upsert({
+      where: { name: sName },
+      create: { name: sName, url: aveldent ? "https://aveldent.ru" : null },
+      update: {},
+    });
     for (const r of rows) {
       const price = Math.round(r.price || 0);
+      const url = aveldent ? aveldentSearch(r.name) : null;
       let itemId = r.target;
       if (p.priceOnly && r.target === "new") continue; // история цен — только для товаров, которые уже есть на складе
       if (r.target === "new") {
@@ -46,27 +53,29 @@ export async function importUpd(json: string): Promise<{ ok: boolean; message: s
             quantity: 0,
             currentPrice: price,
             supplierId: supplier.id,
-            url: sName === "Авельдент" ? aveldentSearch(r.name) : null,
+            url,
           },
         });
         itemId = item.id;
         created++;
       }
-      const item = await tx.inventoryItem.findUnique({ where: { id: itemId } });
+      const item = await lockPurchaseItem(tx, itemId);
       if (!item) continue;
+      const updatePrice = !item.lastPurchaseDate || item.lastPurchaseDate <= date;
+      if (updatePrice) await savePreviousPrice(tx, item, date, price);
       const priceOnly = !!p.priceOnly;
       const stockAdded = !priceOnly && (r.addQty || r.target === "new");
       await tx.purchase.create({ data: { itemId, date, quantity: r.qty, price, total: Math.round((r as ImportRow & { sum?: number }).sum ?? r.qty * (r.price || 0)), stockAdded, priceOnly, supplierId: supplier.id, comment: p.number ? (kind === "order" ? `Заказ № ${p.number}` : `УПД № ${p.number}`) : "Документ" } });
       await tx.inventoryItem.update({
         where: { id: itemId },
         data: {
-          ...(stockAdded ? { quantity: item.quantity + r.qty, ...(item.countable ? {} : { level: "PLENTY" as const }) } : {}),
+          ...(stockAdded ? { quantity: { increment: r.qty }, ...(item.countable ? {} : { level: "PLENTY" as const }) } : {}),
           lastPurchaseDate: !item.lastPurchaseDate || item.lastPurchaseDate < date ? date : item.lastPurchaseDate,
           // цену «сейчас» меняем, только если этот документ не старее последней покупки
-          ...(!item.lastPurchaseDate || item.lastPurchaseDate <= date ? { lastPurchasePrice: price, currentPrice: price } : {}),
+          ...(updatePrice ? { lastPurchasePrice: price, currentPrice: price } : {}),
           supplierId: item.supplierId ?? supplier.id,
           // у товара не было ссылки — ставим ссылку на поиск этого товара на Авельденте
-          ...(!item.url && sName === "Авельдент" ? { url: aveldentSearch(r.name) } : {}),
+          ...(!item.url?.trim() && url ? { url } : {}),
         },
       });
       added++;
@@ -76,6 +85,7 @@ export async function importUpd(json: string): Promise<{ ok: boolean; message: s
     }
   });
   revalidatePath("/inventory");
+  revalidatePath("/inventory/[id]", "page");
   revalidatePath("/expenses");
   return {
     ok: true,

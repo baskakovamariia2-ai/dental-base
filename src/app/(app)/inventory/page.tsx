@@ -10,7 +10,7 @@ import { headers } from "next/headers";
 import { getExportKey } from "@/lib/export-key";
 import { ConfirmButton } from "@/components/auto-submit";
 import { adjustQuantity, setLevel } from "@/actions/inventory";
-import { fillMissingAveldentLinks } from "@/lib/upd";
+import { fillMissingProductLinks, isProductSearch, productSearch } from "@/lib/inventory-links";
 import { cleanupManualPurchasesOnce } from "@/lib/cleanup";
 import { isLowItem, loadProcedures, visitsLeft } from "@/lib/consumables";
 import { applyInventoryFixes } from "@/lib/inventory-fixes";
@@ -35,7 +35,7 @@ export default async function InventoryPage({
   await requireUser();
   await applyInventoryFixes();
   await cleanupManualPurchasesOnce();
-  await fillMissingAveldentLinks();
+  await fillMissingProductLinks();
   const { tab: tabRaw = "cons", cat = "", q = "" } = await searchParams;
   const tab = tabRaw === "tools" ? "tools" : "cons";
 
@@ -106,11 +106,9 @@ export default async function InventoryPage({
                 {low.map((i) => (
                   <div key={i.id} className="flex items-center gap-2 text-sm text-amber-900">
                     <Link href={`/inventory/${i.id}`} className="min-w-0 flex-1 break-words">{i.name}</Link>
-                    {i.url && (
-                      <a href={i.url} target="_blank" rel="noopener noreferrer" className="flex h-9 shrink-0 items-center rounded-lg bg-white px-3 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
-                        Купить ↗
-                      </a>
-                    )}
+                    <a href={i.url?.trim() || productSearch(i.name)} target="_blank" rel="noopener noreferrer" className="flex h-9 shrink-0 items-center rounded-lg bg-white px-3 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
+                      {i.url?.trim() && !isProductSearch(i.url) ? "Купить ↗" : "Найти ↗"}
+                    </a>
                   </div>
                 ))}
               </div>
