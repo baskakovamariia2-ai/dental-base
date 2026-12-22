@@ -1,3 +1,4 @@
+import type { StockLevel } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { checkExportKey } from "@/lib/export-key";
 import { INVENTORY_CATEGORY_ALL, STOCK_LEVEL, findOpt } from "@/lib/labels";
@@ -14,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   let rows: (string | number | null)[][] = [];
   if (kind === "inventory") {
     const items = await prisma.inventoryItem.findMany({ where: { archivedAt: null }, orderBy: [{ category: "asc" }, { name: "asc" }] });
-    const level = (v: string | null) => (v ? findOpt(STOCK_LEVEL, v as "ENOUGH").label.toLowerCase() : "");
+    const level = (v: StockLevel | null) => (v ? findOpt(STOCK_LEVEL, v).label.toLowerCase() : "");
     rows.push(["Раздел", "Группа", "Наименование", "Кол-во", "Ед.", "Открытая упаковка", "Считаем после приёма", "Цена за ед., ₽", "Пора заказать", "Ссылка", "Комментарий"]);
     for (const i of items) {
       rows.push([
