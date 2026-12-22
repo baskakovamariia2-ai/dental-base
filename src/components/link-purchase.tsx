@@ -17,7 +17,7 @@ export function parseShared(text: string) {
 }
 
 /** Покупка по ссылке (Озон и др.): вставили ссылку, указали цену — запись в «Траты» и на склад */
-export function LinkPurchase({ today }: { today: string }) {
+export function LinkPurchase({ today, items }: { today: string; items: { id: string; name: string; unit: string }[] }) {
   const [shared, setShared] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -45,6 +45,14 @@ export function LinkPurchase({ today }: { today: string }) {
         <span className="label">Название {url && !name ? "(впишите — в ссылке его нет)" : ""}</span>
         <input name="title" required value={name} onChange={(e) => setName(e.target.value)} className="input" />
       </label>
+      <label className="col-span-2 block">
+        <span className="label">Какую позицию пополнить</span>
+        <select name="stockTarget" className="input" defaultValue="">
+          <option value="">Найти по названию</option>
+          <option value="new">Создать новую позицию</option>
+          {items.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.unit}</option>)}
+        </select>
+      </label>
       <input type="hidden" name="url" value={url} />
       <label className="block"><span className="label">Заплатили, ₽ (за всё)</span><input name="amount" required inputMode="numeric" className="input" /></label>
       <label className="block"><span className="label">Сколько штук</span><input name="quantity" inputMode="decimal" defaultValue="1" className="input" /></label>
@@ -54,7 +62,7 @@ export function LinkPurchase({ today }: { today: string }) {
         <input name="shop" defaultValue={/wildberries|wb\.ru/i.test(url) ? "Wildberries" : /ozon/i.test(url) || !url ? "Озон" : ""} className="input" />
       </label>
       <input type="hidden" name="toStock" value="on" />
-      <p className="col-span-2 text-xs text-ink-mute">Покупка запишется в «Траты» и на «Склад»: найдётся по названию и прибавится к остатку, а если такого товара нет — появится новая позиция со ссылкой.</p>
+      <p className="col-span-2 text-xs text-ink-mute">Если название на Озоне отличается от названия на складе, выберите позицию вручную. Количество укажите в её единицах (штуки или упаковки).</p>
       <button className="btn-primary col-span-2">Записать покупку</button>
       {url && <p className="col-span-2 truncate text-xs text-ink-mute">Ссылка: {url}</p>}
     </form>

@@ -63,7 +63,7 @@ export default async function PrintPlanPage({ params }: { params: Promise<{ id: 
   );
 
   return (
-    <div className="min-h-screen bg-white pb-24 text-zinc-900 print:pb-0">
+    <div className="min-h-screen bg-white pb-36 text-zinc-900 print:pb-0">
       <style>{`* { -webkit-print-color-adjust: exact; print-color-adjust: exact } @media print { .no-print { display: none !important } @page { size: A4; margin: 14mm } body { background: #fff } }`}</style>
       <main className="mx-auto max-w-[760px] px-5 py-8 print:p-0">
         <header className="mb-6 flex items-start justify-between gap-4">
@@ -158,7 +158,7 @@ export default async function PrintPlanPage({ params }: { params: Promise<{ id: 
         )}
         <p className="mt-10 text-[11px] text-zinc-400">План является предварительным и может уточняться в ходе лечения.</p>
       </main>
-      <PrintButton />
+      <PrintButton backHref={`/patients/${patient.id}?tab=plan`} />
     </div>
   );
 }

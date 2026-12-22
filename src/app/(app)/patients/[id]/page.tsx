@@ -256,7 +256,7 @@ export default async function PatientPage({
       {tab === "plan" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            <a href={`/print/plan/${patient.id}?v=${Date.now()}`} target="_blank" rel="noopener" className="btn-primary">📄 PDF для пациента</a>
+            <a href={`/print/plan/${patient.id}`} className="btn-primary">📄 PDF для пациента</a>
             <Link href={`/patients/${patient.id}?tab=treatment`} className="btn-secondary">🎙 Надиктовать</Link>
             <div className="ml-auto text-right">
               <div className="text-[11px] uppercase tracking-wide text-ink-mute">Врач</div>

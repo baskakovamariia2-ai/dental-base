@@ -42,14 +42,14 @@ export async function addLinkPurchase(formData: FormData) {
   const title = String(formData.get("title") ?? "").trim().slice(0, 200);
   const amount = Math.round(Number(String(formData.get("amount") ?? "").replace(/[\s₽]/g, "").replace(",", ".")));
   const quantity = Number(String(formData.get("quantity") ?? "1").replace(",", ".")) || 1;
-  if (!title || !Number.isFinite(amount) || amount <= 0 || quantity <= 0) return;
+  if (!title || !Number.isFinite(amount) || amount <= 0 || !Number.isFinite(quantity) || quantity <= 0) return;
   const rawUrl = String(formData.get("url") ?? "").trim();
   const url = /^https?:\/\//.test(rawUrl) ? rawUrl.slice(0, 1000) : null;
   const date = parseISODate(String(formData.get("date") ?? "")) ?? startOfDay(new Date());
   const shop = String(formData.get("shop") ?? "").trim().slice(0, 100) || "Озон";
 
   if (formData.get("toStock") === "on") {
-    const supplier = await prisma.supplier.upsert({ where: { name: shop }, create: { name: shop }, update: {} });
+    const target = String(formData.get("stockTarget") ?? "");
     const items = await prisma.inventoryItem.findMany({ where: { archivedAt: null }, select: { id: true, name: true, url: true } });
     let best: (typeof items)[number] | null = null;
     let score = 0;
@@ -57,25 +57,27 @@ export async function addLinkPurchase(formData: FormData) {
       const sc = nameScore(title, it.name);
       if (sc > score) { score = sc; best = it; }
     }
+    // Явный выбор важнее названия с маркетплейса. Автопоиск сохраняем, если позицию не выбрали.
+    const chosenId = target === "new" ? null : target || (best && score >= 0.8 ? best.id : null);
     const price = Math.round(amount / quantity);
-    let addedTo = "";
-    await prisma.$transaction(async (tx) => {
-      // к существующей позиции — только если название явно совпадает, иначе новая (чтобы не прибавить не к тому)
-      const item =
-        best && score >= 0.8
-          ? await tx.inventoryItem.findUniqueOrThrow({ where: { id: best.id } })
-          : await tx.inventoryItem.create({ data: { name: title, category: guessCategory(title), quantity: 0, url, supplierId: supplier.id, currentPrice: price } });
-      addedTo = item.name;
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = chosenId ? await tx.inventoryItem.findFirst({ where: { id: chosenId, archivedAt: null } }) : null;
+      if (chosenId && !existing) return null;
+      const supplier = await tx.supplier.upsert({ where: { name: shop }, create: { name: shop }, update: {} });
+      const item = existing ?? await tx.inventoryItem.create({ data: { name: title, category: guessCategory(title), quantity: 0, url, supplierId: supplier.id, currentPrice: price } });
       await tx.purchase.create({ data: { itemId: item.id, date, quantity, price, total: amount, supplierId: supplier.id, comment: url ? `${shop}: ${url}` : shop } });
       await tx.inventoryItem.update({
         where: { id: item.id },
         // нельзя посчитать (вата, вазелин) — после покупки «много»
-        data: { quantity: item.quantity + quantity, ...(item.countable ? {} : { level: "PLENTY" as const }), lastPurchaseDate: date, lastPurchasePrice: price, currentPrice: price, url: item.url ?? url },
+        data: { quantity: { increment: quantity }, ...(item.countable ? {} : { level: "PLENTY" as const }), lastPurchaseDate: date, lastPurchasePrice: price, currentPrice: price, url: item.url ?? url },
       });
+      return { id: item.id, name: item.name };
     });
+    if (!result) redirect("/inventory/ozon?missingItem=1");
     revalidatePath("/inventory");
+    revalidatePath(`/inventory/${result.id}`);
     revalidatePath("/expenses");
-    redirect(`/inventory/ozon?ok=${encodeURIComponent(addedTo === title ? title : `${title} → к «${addedTo}»`)}&t=${Date.now()}`);
+    redirect(`/inventory/ozon?ok=${encodeURIComponent(result.name)}&t=${Date.now()}`);
   } else {
     await prisma.expense.create({ data: { title, amount, date, category: "MATERIALS", comment: [shop, url].filter(Boolean).join(" · ") || null } });
   }

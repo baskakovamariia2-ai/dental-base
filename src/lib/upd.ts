@@ -4,7 +4,7 @@ import { parseSupplierDoc, type PdfItem, type Upd } from "./upd-parse";
 /** Достаём текст с координатами из PDF (на сервере) */
 export async function readUpdPdf(data: Uint8Array): Promise<Upd> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({ data, isEvalSupported: false, useSystemFonts: true });
+  const task = pdfjs.getDocument({ data, useSystemFonts: true });
   const doc = await task.promise;
   const items: PdfItem[] = [];
   for (let p = 1; p <= doc.numPages; p++) {

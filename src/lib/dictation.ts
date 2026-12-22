@@ -15,8 +15,16 @@ export type DictatedItem = {
 
 type Kw = { re: RegExp; treatment?: string | ((m: RegExpExecArray) => string); status?: ToothStatus; noPlan?: boolean; noTooth?: boolean };
 
-const CANAL_WORDS: Record<string, number> = { "1": 1, один: 1, одного: 1, одним: 1, "2": 2, два: 2, двух: 2, "3": 3, три: 3, трех: 3, "4": 4, четыре: 4, четырех: 4 };
-const CANALS = "(?:\\s+(?:на|в)?\\s*(1|2|3|4|один|одного|два|двух|три|трех|четыре|четырех)\\s*-?\\s*(?:канал\\S*|канальн\\S*))?";
+const CANAL_WORDS: Record<string, number> = { "1": 1, один: 1, одного: 1, одним: 1, "2": 2, два: 2, две: 2, двух: 2, "3": 3, три: 3, трех: 3, "4": 4, четыре: 4, четырех: 4 };
+const CANAL_COUNT = "(1|2|3|4|один|одного|одним|два|две|двух|три|тр[её]х|четыре|четыр[её]х)";
+const CANAL_PHRASE = CANAL_COUNT + "\\s*(?:[-–—]?[хx]\\s*)?[-–—]?\\s*канал\\S*";
+const CANALS = "(?:(?:\\s*[-–—]\\s*|\\s+)(?:(?:на|в)\\s+)?" + CANAL_PHRASE + ")?";
+const ENDO_WITH_TOOTH = new RegExp(
+  "(пульпит[а-яё]*|периодонтит[а-яё]*)\\s+(?:зуб\\S*\\s+)?(\\d{2})(?:\\s*-?\\s*(?:го|й))?(?:\\s+зуб[^\\s,;:]*)?[\\s,;:–—-]+(" + CANAL_PHRASE + ")", "gi",
+);
+const ENDO_WITH_SEPARATOR = new RegExp(
+  "(пульпит[а-яё]*|периодонтит[а-яё]*)\\s*[,;:]\\s*(" + CANAL_PHRASE + ")", "gi",
+);
 const withCanals = (base: string) => (m: RegExpExecArray) => {
   const n = m[1] ? CANAL_WORDS[m[1]] : undefined;
   return n ? `${base} — ${n} ${n === 1 ? "канал" : "канала"}` : base;
@@ -24,8 +32,8 @@ const withCanals = (base: string) => (m: RegExpExecArray) => {
 
 // Порядок важен: более длинные/конкретные фразы раньше
 const KEYWORDS: Kw[] = [
-  { re: new RegExp("^пульпит\\S*" + CANALS), treatment: withCanals("Пульпит"), status: "PLANNED" },
-  { re: new RegExp("^периодонтит\\S*" + CANALS), treatment: withCanals("Периодонтит"), status: "PLANNED" },
+  { re: new RegExp("^пульпит[а-яё]*" + CANALS), treatment: withCanals("Пульпит"), status: "PLANNED" },
+  { re: new RegExp("^периодонтит[а-яё]*" + CANALS), treatment: withCanals("Периодонтит"), status: "PLANNED" },
   { re: new RegExp("^(?:лечени\\S*\\s+)?(?:канал\\S*|эндо\\S*)" + CANALS), treatment: withCanals("Пульпит"), status: "PLANNED" },
   { re: /^(стар\S*\s+пломб\S*|запломбирован\S*|стоит\s+пломб\S*|лечен\S*|вылечен\S*)/, status: "FILLING", noPlan: true },
   { re: /^((глубок|средн|начальн|вторичн)\S*\s+)?(кари\S*|реставрац\S*|пломб\S*)/, treatment: "Реставрация (кариес)", status: "PLANNED" },
@@ -116,7 +124,7 @@ function tokenize(text: string): Tok[] {
       s = rest;
       continue;
     }
-    if (lastTok?.kind === "kw" && !/^(зуб\S*|и|у|в|нужн\S*|надо|есть|потом|затем|также|еще|ещё|номер)$/.test(word)) lastTok.note.push(word);
+    if (lastTok?.kind === "kw" && !/^([-–—]+|зуб\S*|и|у|в|нужн\S*|надо|есть|потом|затем|также|еще|ещё|номер)$/.test(word)) lastTok.note.push(word);
     s = rest;
   }
   return toks;
@@ -175,7 +183,10 @@ function pairTokens(toks: Tok[]): DictatedItem[] {
  */
 export function parseDictation(text: string): DictatedItem[] {
   // «пульпит 26 зуба 3 канала» → «26 пульпит 3 канала»
-  const prepared = text.replace(/(\d)\s*[.,]\s*(\d)/g, "$1$2").replace(/(пульпит\S*|периодонтит\S*)\s+(\d{2})(?:\s*-?\s*(?:го|й))?\s+зуб\S*\s+(\S+\s+канал\S*)/gi, "$2 $1 $3");
+  const prepared = text
+    .replace(/(^|[^\d])(\d)\s*[.,]\s*(\d)(?!\d)/g, "$1$2$3")
+    .replace(ENDO_WITH_TOOTH, "$2 $1 $3")
+    .replace(ENDO_WITH_SEPARATOR, "$1 $2");
   const segments = prepared
     .split(/[.;,!?\n]+|\s(?:а\s+также|также|далее|потом|затем|ещ[её])\s/i)
     .map((seg) => tokenize(seg))
