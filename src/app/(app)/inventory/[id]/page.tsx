@@ -7,10 +7,12 @@ import { INVENTORY_CATEGORY_ALL, STOCK_LEVEL, findOpt } from "@/lib/labels";
 import { adjustQuantity, openNewPackage, setLevel, setOpenLevel } from "@/actions/inventory";
 import { Empty, PageHeader } from "@/components/ui";
 import { inventoryRowHref, isLowItem } from "@/lib/consumables";
+import { fillMissingProductLinks, isProductSearch, productSearch } from "@/lib/inventory-links";
 
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser();
   const { id } = await params;
+  await fillMissingProductLinks(id);
   const item = await prisma.inventoryItem.findUnique({
     where: { id },
     include: { supplier: true, purchases: { orderBy: [{ date: "desc" }, { createdAt: "desc" }], include: { supplier: true } } },
@@ -25,11 +27,10 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       <div className="card card-pad space-y-3">
         {item.comment && <p className="text-sm text-ink-soft">{item.comment}</p>}
         <div className="grid gap-2 sm:grid-cols-2">
-          {item.url ? (
-            <a href={item.url} target="_blank" rel="noopener noreferrer" className="btn-accent w-full justify-center">Открыть товар на сайте ↗</a>
-          ) : (
-            <Link href={`/inventory/${id}/edit`} className="btn-secondary w-full justify-center">+ Добавить ссылку на товар</Link>
-          )}
+          <a href={item.url?.trim() || productSearch(item.name)} target="_blank" rel="noopener noreferrer" className="btn-accent w-full justify-center">
+            {item.url?.trim() && !isProductSearch(item.url) ? "Открыть товар на сайте ↗" : "Найти товар ↗"}
+          </a>
+          {!item.url?.trim() && <Link href={`/inventory/${id}/edit`} className="btn-secondary w-full justify-center">+ Добавить ссылку на товар</Link>}
           <a href={`https://yandex.ru/images/search?text=${encodeURIComponent(`${item.name} стоматология`)}`} target="_blank" rel="noopener noreferrer" className="btn-secondary w-full justify-center">Как выглядит — картинки ↗</a>
         </div>
       </div>
