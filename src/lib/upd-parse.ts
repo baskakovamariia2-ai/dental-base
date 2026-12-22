@@ -74,10 +74,14 @@ export function parseUpd(items: PdfItem[]): Upd {
       for (const c of cont) name = name.endsWith("-") ? name.slice(0, -1) + c.str.trim() : `${name} ${c.str.trim()}`;
       const at = (col: string) => data.find((j) => colOf(j) === col && Math.abs(j.y - s.y) < 2)?.str;
       const qty = num(at("3"));
-      const price = num(at("4"));
+      const netPrice = num(at("4"));
+      const netSum = num(at("5"));
+      const vat = num(at("8"));
       let sum = num(at("9"));
-      if (isNaN(sum)) sum = num(at("5"));
-      if (isNaN(sum) && !isNaN(qty) && !isNaN(price)) sum = Math.round(qty * price * 100) / 100;
+      // Иногда PDF объединяет сумму с соседней колонкой. Тогда берём сумму без НДС и НДС отдельно.
+      if (isNaN(sum) && Number.isFinite(netSum)) sum = Math.round((netSum + (vat || 0)) * 100) / 100;
+      if (isNaN(sum) && Number.isFinite(qty) && Number.isFinite(netPrice)) sum = Math.round(qty * netPrice * 100) / 100;
+      const price = qty > 0 && Number.isFinite(sum) ? Math.round(sum / qty * 100) / 100 : netPrice;
       rows.push({ n: Number(m[1]), name: name.replace(/\s+/g, " "), unit: (at("2а") ?? "шт").trim(), qty, price, sum });
     });
   }
